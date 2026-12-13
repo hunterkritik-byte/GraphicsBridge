@@ -125,6 +125,22 @@ public:
         keep_alive_.push_back(destination);
         return Result<void>::success();
     }
+    Result<void> clear_buffer(const std::shared_ptr<Buffer>& buffer, std::uint32_t value, std::uint64_t size) override {
+        if (finished_) return Result<void>::failure(Status::invalid_argument, "Command encoder is already finished.");
+        auto target = std::dynamic_pointer_cast<DawnBuffer>(buffer);
+        if (!target || target->context() != context_.get())
+            return Result<void>::failure(Status::invalid_argument, "Buffer must belong to this Dawn device.");
+        if (size == 0 || size > target->size() || (size % 4U) != 0U)
+            return Result<void>::failure(Status::invalid_argument, "WebGPU clear size must be non-zero, 4-byte aligned, and fit the buffer.");
+        if (!has_usage(target->usage(), BufferUsage::copy_destination))
+            return Result<void>::failure(Status::invalid_argument, "Buffer usage flags do not permit GPU clearing.");
+        if (value != 0U)
+            return Result<void>::failure(Status::unsupported_feature,
+                "WebGPU clearBuffer only supports zero fill; non-zero fill requires a compute pipeline.");
+        encoder_.ClearBuffer(target->handle(), 0, size);
+        keep_alive_.push_back(buffer);
+        return Result<void>::success();
+    }
     Result<std::shared_ptr<CommandBuffer>> finish() override {
         if (finished_) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::invalid_argument, "Command encoder is already finished.");
         auto command = encoder_.Finish();
