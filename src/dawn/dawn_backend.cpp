@@ -3,6 +3,7 @@
 #include <dawn/native/DawnNative.h>
 #include <webgpu/webgpu_cpp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <limits>
