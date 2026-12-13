@@ -104,11 +104,13 @@ wgpu::TextureUsage convert_texture_usage(TextureUsage usage) {
 }
 class DawnTexture final : public Texture {
 public:
-    DawnTexture(wgpu::Texture texture, TextureDesc desc) : texture_(std::move(texture)), desc_(desc) {}
+    DawnTexture(std::shared_ptr<DawnContext> context, wgpu::Texture texture, TextureDesc desc)
+        : context_(std::move(context)), texture_(std::move(texture)), desc_(desc) {}
     std::uint32_t width() const noexcept override { return desc_.width; }
     std::uint32_t height() const noexcept override { return desc_.height; }
     TextureFormat format() const noexcept override { return desc_.format; }
 private:
+    std::shared_ptr<DawnContext> context_;
     wgpu::Texture texture_;
     TextureDesc desc_;
 };
@@ -230,7 +232,7 @@ public:
         auto texture = context_->device.CreateTexture(&descriptor);
         if (!texture) return Result<std::shared_ptr<Texture>>::failure(Status::out_of_memory,
             "Dawn failed to create the requested WebGPU texture.");
-        return Result<std::shared_ptr<Texture>>::success(std::make_shared<DawnTexture>(std::move(texture), desc));
+        return Result<std::shared_ptr<Texture>>::success(std::make_shared<DawnTexture>(context_, std::move(texture), desc));
     }
     Result<std::unique_ptr<CommandEncoder>> create_command_encoder() override {
         wgpu::CommandEncoderDescriptor descriptor{};
