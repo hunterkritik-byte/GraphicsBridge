@@ -10,12 +10,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build and Vulkan dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ libvulkan-dev mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ libvulkan-dev mesa-vulkan-drivers vulkan-tools
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGB_ENABLE_VULKAN=ON
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test with Mesa lavapipe
-        env:
-          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-        run: ctest --test-dir build --output-on-failure
+        shell: bash
+        run: |
+          ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$ICD"
+          VK_ICD_FILENAMES="$ICD" vulkaninfo --summary
+          VK_ICD_FILENAMES="$ICD" ctest --test-dir build --output-on-failure
