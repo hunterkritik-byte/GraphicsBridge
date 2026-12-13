@@ -4,6 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,6 +41,8 @@ struct Context {
  VkInstance instance{VK_NULL_HANDLE};
  VkPhysicalDevice physical{VK_NULL_HANDLE};
  VkDevice device{VK_NULL_HANDLE};
+ VkQueue queue{VK_NULL_HANDLE};
+ std::mutex queue_mutex;
  std::uint32_t queue_family{0};
  ~Context() {
   if (device != VK_NULL_HANDLE) vkDestroyDevice(device,nullptr);
@@ -98,6 +101,7 @@ Result<std::shared_ptr<Context>> make_context(const AdapterInfo* requested,const
  device_info.queueCreateInfoCount=1; device_info.pQueueCreateInfos=&queue; device_info.pEnabledFeatures=&features;
  vr=vkCreateDevice(context->physical,&device_info,nullptr,&context->device);
  if(vr!=VK_SUCCESS) return Result<std::shared_ptr<Context>>::failure(Status::backend_error,vk_message("vkCreateDevice",vr));
+ vkGetDeviceQueue(context->device,context->queue_family,0,&context->queue);
  return Result<std::shared_ptr<Context>>::success(std::move(context));
 }
 VkBufferUsageFlags convert_usage(BufferUsage usage) {
@@ -112,14 +116,17 @@ VkBufferUsageFlags convert_usage(BufferUsage usage) {
 }
 class VulkanBuffer final:public Buffer {
 public:
- VulkanBuffer(std::shared_ptr<Context> context,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize size,bool host_visible)
- :context_(std::move(context)),buffer_(buffer),memory_(memory),size_(size),host_visible_(host_visible){}
+ VulkanBuffer(std::shared_ptr<Context> context,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize size,bool host_visible,BufferUsage usage)
+ :context_(std::move(context)),buffer_(buffer),memory_(memory),size_(size),host_visible_(host_visible),usage_(usage){}
  ~VulkanBuffer() override {
   if(mapped_) vkUnmapMemory(context_->device,memory_);
   if(buffer_!=VK_NULL_HANDLE) vkDestroyBuffer(context_->device,buffer_,nullptr);
   if(memory_!=VK_NULL_HANDLE) vkFreeMemory(context_->device,memory_,nullptr);
  }
  std::uint64_t size() const noexcept override {return static_cast<std::uint64_t>(size_);}
+ [[nodiscard]] VkBuffer handle() const noexcept {return buffer_;}
+ [[nodiscard]] BufferUsage usage() const noexcept {return usage_;}
+ [[nodiscard]] const Context* context() const noexcept {return context_.get();}
  Result<std::span<std::byte>> map() override {
   if(!host_visible_) return Result<std::span<std::byte>>::failure(Status::unsupported_feature,"Buffer memory is not host-visible.");
   if(mapped_) return Result<std::span<std::byte>>::failure(Status::invalid_argument,"Buffer is already mapped.");
@@ -134,7 +141,49 @@ public:
  }
 private:
  std::shared_ptr<Context> context_; VkBuffer buffer_{VK_NULL_HANDLE}; VkDeviceMemory memory_{VK_NULL_HANDLE};
- VkDeviceSize size_{0}; bool host_visible_{false}; bool mapped_{false};
+ VkDeviceSize size_{0}; bool host_visible_{false}; bool mapped_{false}; BufferUsage usage_{BufferUsage::none};
+};
+class VulkanCommandBuffer final:public CommandBuffer {
+public:
+ VulkanCommandBuffer(std::shared_ptr<Context> context,VkCommandPool pool,VkCommandBuffer command,std::vector<std::shared_ptr<Buffer>> keep_alive)
+ :context_(std::move(context)),pool_(pool),command_(command),keep_alive_(std::move(keep_alive)){}
+ ~VulkanCommandBuffer() override {if(pool_!=VK_NULL_HANDLE) vkDestroyCommandPool(context_->device,pool_,nullptr);}
+ [[nodiscard]] VkCommandBuffer handle() const noexcept {return command_;}
+ [[nodiscard]] const Context* context() const noexcept {return context_.get();}
+private:
+ std::shared_ptr<Context> context_; VkCommandPool pool_{VK_NULL_HANDLE}; VkCommandBuffer command_{VK_NULL_HANDLE};
+ std::vector<std::shared_ptr<Buffer>> keep_alive_;
+};
+class VulkanCommandEncoder final:public CommandEncoder {
+public:
+ VulkanCommandEncoder(std::shared_ptr<Context> context,VkCommandPool pool,VkCommandBuffer command)
+ :context_(std::move(context)),pool_(pool),command_(command){}
+ ~VulkanCommandEncoder() override {if(pool_!=VK_NULL_HANDLE) vkDestroyCommandPool(context_->device,pool_,nullptr);}
+ Result<void> copy_buffer(const std::shared_ptr<Buffer>& source,const std::shared_ptr<Buffer>& destination,std::uint64_t size) override {
+  if(finished_) return Result<void>::failure(Status::invalid_argument,"Command encoder is already finished.");
+  auto src=std::dynamic_pointer_cast<VulkanBuffer>(source); auto dst=std::dynamic_pointer_cast<VulkanBuffer>(destination);
+  if(!src || !dst) return Result<void>::failure(Status::invalid_argument,"Both buffers must belong to the Vulkan backend.");
+  if(src->context()!=context_.get() || dst->context()!=context_.get()) return Result<void>::failure(Status::invalid_argument,"Buffers must belong to the same Vulkan device as the command encoder.");
+  if(src==dst) return Result<void>::failure(Status::invalid_argument,"Overlapping self-buffer copies are not supported.");
+  if(size==0 || size>src->size() || size>dst->size()) return Result<void>::failure(Status::invalid_argument,"Copy size must be non-zero and fit both buffers.");
+  if(!has_usage(src->usage(),BufferUsage::copy_source) || !has_usage(dst->usage(),BufferUsage::copy_destination)) return Result<void>::failure(Status::invalid_argument,"Buffer usage flags do not permit this copy operation.");
+  VkBufferCopy region{}; region.size=static_cast<VkDeviceSize>(size);
+  vkCmdCopyBuffer(command_,src->handle(),dst->handle(),1,&region);
+  keep_alive_.push_back(source); keep_alive_.push_back(destination);
+  return Result<void>::success();
+ }
+ Result<std::shared_ptr<CommandBuffer>> finish() override {
+  if(finished_) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::invalid_argument,"Command encoder is already finished.");
+  const VkResult vr=vkEndCommandBuffer(command_);
+  if(vr!=VK_SUCCESS) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::backend_error,vk_message("vkEndCommandBuffer",vr));
+  finished_=true;
+  auto result=std::make_shared<VulkanCommandBuffer>(context_,pool_,command_,std::move(keep_alive_));
+  pool_=VK_NULL_HANDLE; command_=VK_NULL_HANDLE;
+  return Result<std::shared_ptr<CommandBuffer>>::success(std::move(result));
+ }
+private:
+ std::shared_ptr<Context> context_; VkCommandPool pool_{VK_NULL_HANDLE}; VkCommandBuffer command_{VK_NULL_HANDLE};
+ std::vector<std::shared_ptr<Buffer>> keep_alive_; bool finished_{false};
 };
 class VulkanDevice final:public Device {
 public:
@@ -167,9 +216,41 @@ public:
   if(vr!=VK_SUCCESS) {vkDestroyBuffer(context_->device,buffer,nullptr);return Result<std::shared_ptr<Buffer>>::failure(Status::out_of_memory,vk_message("vkAllocateMemory",vr));}
   vr=vkBindBufferMemory(context_->device,buffer,memory,0);
   if(vr!=VK_SUCCESS) {vkFreeMemory(context_->device,memory,nullptr);vkDestroyBuffer(context_->device,buffer,nullptr);return Result<std::shared_ptr<Buffer>>::failure(Status::backend_error,vk_message("vkBindBufferMemory",vr));}
-  return Result<std::shared_ptr<Buffer>>::success(std::make_shared<VulkanBuffer>(context_,buffer,memory,create.size,host_visible));
+  return Result<std::shared_ptr<Buffer>>::success(std::make_shared<VulkanBuffer>(context_,buffer,memory,create.size,host_visible,desc.usage));
+ }
+ Result<std::unique_ptr<CommandEncoder>> create_command_encoder() override {
+  VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pool_info.flags=VK_COMMAND_POOL_CREATE_TRANSIENT_BIT; pool_info.queueFamilyIndex=context_->queue_family;
+  VkCommandPool pool=VK_NULL_HANDLE; VkResult vr=vkCreateCommandPool(context_->device,&pool_info,nullptr,&pool);
+  if(vr!=VK_SUCCESS) return Result<std::unique_ptr<CommandEncoder>>::failure(Status::backend_error,vk_message("vkCreateCommandPool",vr));
+  VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  allocate.commandPool=pool; allocate.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; allocate.commandBufferCount=1;
+  VkCommandBuffer command=VK_NULL_HANDLE; vr=vkAllocateCommandBuffers(context_->device,&allocate,&command);
+  if(vr!=VK_SUCCESS) {vkDestroyCommandPool(context_->device,pool,nullptr);return Result<std::unique_ptr<CommandEncoder>>::failure(Status::backend_error,vk_message("vkAllocateCommandBuffers",vr));}
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vr=vkBeginCommandBuffer(command,&begin);
+  if(vr!=VK_SUCCESS) {vkDestroyCommandPool(context_->device,pool,nullptr);return Result<std::unique_ptr<CommandEncoder>>::failure(Status::backend_error,vk_message("vkBeginCommandBuffer",vr));}
+  return Result<std::unique_ptr<CommandEncoder>>::success(std::make_unique<VulkanCommandEncoder>(context_,pool,command));
+ }
+ Result<void> submit(const std::shared_ptr<CommandBuffer>& command_buffer) override {
+  auto command=std::dynamic_pointer_cast<VulkanCommandBuffer>(command_buffer);
+  if(!command || command->context()!=context_.get()) return Result<void>::failure(Status::invalid_argument,"Command buffer belongs to a different backend or device.");
+  VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; VkFence fence=VK_NULL_HANDLE;
+  VkResult vr=vkCreateFence(context_->device,&fence_info,nullptr,&fence);
+  if(vr!=VK_SUCCESS) return Result<void>::failure(Status::backend_error,vk_message("vkCreateFence",vr));
+  VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO}; VkCommandBuffer handle=command->handle();
+  submit_info.commandBufferCount=1; submit_info.pCommandBuffers=&handle;
+  {
+   std::lock_guard<std::mutex> lock(context_->queue_mutex);
+   vr=vkQueueSubmit(context_->queue,1,&submit_info,fence);
+   if(vr==VK_SUCCESS) vr=vkWaitForFences(context_->device,1,&fence,VK_TRUE,std::numeric_limits<std::uint64_t>::max());
+  }
+  vkDestroyFence(context_->device,fence,nullptr);
+  if(vr!=VK_SUCCESS) return Result<void>::failure(vr==VK_ERROR_DEVICE_LOST?Status::device_lost:Status::backend_error,vk_message("Vulkan queue submission",vr));
+  return Result<void>::success();
  }
  Result<void> wait_idle() override {
+  std::lock_guard<std::mutex> lock(context_->queue_mutex);
   const VkResult vr=vkDeviceWaitIdle(context_->device);
   if(vr!=VK_SUCCESS) return Result<void>::failure(vr==VK_ERROR_DEVICE_LOST?Status::device_lost:Status::backend_error,vk_message("vkDeviceWaitIdle",vr));
   return Result<void>::success();
