@@ -1,0 +1,7 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+if(@GB_WITH_VULKAN@)
+    find_dependency(Vulkan 1.3)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/GraphicsBridgeTargets.cmake")
+check_required_components(GraphicsBridge)
