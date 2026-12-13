@@ -15,7 +15,9 @@ GraphicsBridge is a C++20 graphics hardware abstraction library built on real gr
 - Vulkan transfer-write visibility barriers for subsequent transfer reads and host reads.
 - Real Vulkan queue submission and fence-based completion.
 - Optional native Dawn/WebGPU backend (`-DGB_ENABLE_DAWN=ON`) using an installed Dawn CMake package.
-- Dawn GPU-only buffer allocation, buffer-copy commands, zero-fill commands, and queue completion waits.
+- Dawn GPU-only buffer allocation, buffer-copy commands, zero-fill commands, native 2D texture allocation, and queue completion waits.
+- Native Vulkan 2D image allocation with device-local memory for color and depth/stencil formats.
+- Native Dawn/WebGPU 2D texture allocation for RGBA8, BGRA8, and Depth24PlusStencil8 formats.
 - Explicit errors for unsupported backends and features.
 - CMake build/install package, tests, Vulkan example, and Windows/Linux CI definitions.
 
@@ -71,7 +73,7 @@ On multi-configuration generators, the executable may be under the Release confi
 - Dawn host-visible mapping and staging buffers are explicitly unsupported in this iteration. Use GPU-only Dawn buffers.
 - Dawn `clearBuffer` supports zero fill only. Non-zero fill is reported as unsupported rather than silently emulated.
 - Command submission currently waits for completion and supports buffer copy/fill operations only.
-- Textures, surfaces/swapchains, render/compute pipelines, shader modules, asynchronous queue APIs, and backend conformance testing remain future work.
+- Texture views, texture copy/clear commands, surfaces/swapchains, render/compute pipelines, shader modules, asynchronous queue APIs, and backend conformance testing remain future work.
 
 ## Roadmap
 
