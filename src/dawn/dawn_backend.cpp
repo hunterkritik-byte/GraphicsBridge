@@ -202,7 +202,7 @@ public:
             std::mutex mutex;
             std::condition_variable ready;
             bool done{false};
-            wgpu::QueueWorkDoneStatus status{wgpu::QueueWorkDoneStatus::Unknown};
+            wgpu::QueueWorkDoneStatus status{wgpu::QueueWorkDoneStatus::Error};
         };
         Completion completion;
         wgpu::QueueWorkDoneCallbackInfo callback{};
