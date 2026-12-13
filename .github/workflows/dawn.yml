@@ -1,6 +1,8 @@
 name: Dawn WebGPU
 on:
   workflow_dispatch:
+  push:
+    branches: [main, "work/**"]
   pull_request:
     paths:
       - "CMakeLists.txt"
