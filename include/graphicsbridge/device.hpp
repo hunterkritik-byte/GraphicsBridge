@@ -13,6 +13,13 @@ public:
  [[nodiscard]] virtual Result<std::span<std::byte>> map()=0;
  virtual Result<void> unmap()=0;
 };
+class Texture {
+public:
+ virtual ~Texture()=default;
+ [[nodiscard]] virtual std::uint32_t width() const noexcept=0;
+ [[nodiscard]] virtual std::uint32_t height() const noexcept=0;
+ [[nodiscard]] virtual TextureFormat format() const noexcept=0;
+};
 class CommandBuffer { public: virtual ~CommandBuffer()=default; };
 class CommandEncoder {
 public:
@@ -27,6 +34,7 @@ public:
  virtual ~Device()=default;
  [[nodiscard]] virtual const AdapterInfo& adapter_info() const noexcept=0;
  [[nodiscard]] virtual Result<std::shared_ptr<Buffer>> create_buffer(const BufferDesc&)=0;
+ [[nodiscard]] virtual Result<std::shared_ptr<Texture>> create_texture(const TextureDesc&)=0;
  [[nodiscard]] virtual Result<std::unique_ptr<CommandEncoder>> create_command_encoder()=0;
  virtual Result<void> submit(const std::shared_ptr<CommandBuffer>&)=0;
  virtual Result<void> wait_idle()=0;
