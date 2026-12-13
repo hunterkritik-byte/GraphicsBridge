@@ -18,6 +18,7 @@ class CommandEncoder {
 public:
  virtual ~CommandEncoder()=default;
  virtual Result<void> copy_buffer(const std::shared_ptr<Buffer>& source,const std::shared_ptr<Buffer>& destination,std::uint64_t size)=0;
+ virtual Result<void> clear_buffer(const std::shared_ptr<Buffer>& buffer,std::uint32_t value,std::uint64_t size)=0;
  [[nodiscard]] virtual Result<std::shared_ptr<CommandBuffer>> finish()=0;
 };
 class Device {
