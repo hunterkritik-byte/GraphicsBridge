@@ -14,6 +14,9 @@ GraphicsBridge is a C++20 graphics hardware abstraction library. The project is 
 - Optional native Dawn/WebGPU backend (`-DGB_ENABLE_DAWN=ON`) using an installed Dawn CMake package.
 - GPU buffer clear commands: arbitrary 32-bit fill values on Vulkan and zero-fill on Dawn.
 - Fence-based Vulkan submission and Dawn queue-work completion waits.
+- Optional native Dawn/WebGPU backend (`-DGB_ENABLE_DAWN=ON`) using an installed Dawn CMake package.
+- GPU buffer clear commands: arbitrary 32-bit fill values on Vulkan and zero-fill on Dawn.
+- Fence-based Vulkan submission and Dawn queue-work completion waits.
 - CMake build and installable package export.
 - Core tests, a Vulkan buffer example, and Windows/Linux CI definitions.
 
@@ -22,7 +25,7 @@ GraphicsBridge is a C++20 graphics hardware abstraction library. The project is 
 Requirements:
 - CMake 3.24+
 - C++20 compiler (MSVC, GCC, or Clang)
-- Vulkan 1.3 SDK/loader for the native backend; an installed Dawn CMake package for the optional WebGPU backend
+- Vulkan 1.3 SDK/loader for the native backend; an installed Dawn CMake package for the optional WebGPU backend; an installed Dawn CMake package for the optional WebGPU backend
 
 Build core without Vulkan:
 ```sh
@@ -33,7 +36,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Build with Vulkan:
 ```sh
-cmake -S . -B build -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=OFF
+cmake -S . -B build -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=OFF -DGB_ENABLE_DAWN=OFF
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
