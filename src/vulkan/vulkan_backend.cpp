@@ -178,11 +178,18 @@ private: std::shared_ptr<Context> context_; AdapterInfo info_;
 };
 }
 Result<std::vector<AdapterInfo>> enumerate_vulkan_adapters() {
- auto context=make_context(nullptr,DeviceDesc{});
- if(!context) return Result<std::vector<AdapterInfo>>::failure(context.error().status(),context.error().message());
- std::uint32_t count=0; VkResult vr=vkEnumeratePhysicalDevices(context.value()->instance,&count,nullptr);
+ VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+ app.pApplicationName="GraphicsBridge"; app.applicationVersion=VK_MAKE_API_VERSION(0,0,1,0);
+ app.pEngineName="GraphicsBridge"; app.engineVersion=VK_MAKE_API_VERSION(0,0,1,0); app.apiVersion=VK_API_VERSION_1_3;
+ VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; create.pApplicationInfo=&app;
+ VkInstance instance=VK_NULL_HANDLE;
+ VkResult vr=vkCreateInstance(&create,nullptr,&instance);
+ if(vr!=VK_SUCCESS) return Result<std::vector<AdapterInfo>>::failure(Status::backend_error,vk_message("vkCreateInstance",vr));
+ struct InstanceGuard { VkInstance value; ~InstanceGuard(){if(value!=VK_NULL_HANDLE) vkDestroyInstance(value,nullptr);} } guard{instance};
+ std::uint32_t count=0; vr=vkEnumeratePhysicalDevices(instance,&count,nullptr);
  if(vr!=VK_SUCCESS) return Result<std::vector<AdapterInfo>>::failure(Status::backend_error,vk_message("vkEnumeratePhysicalDevices",vr));
- std::vector<VkPhysicalDevice> devices(count); vr=vkEnumeratePhysicalDevices(context.value()->instance,&count,devices.data());
+ if(count==0) return Result<std::vector<AdapterInfo>>::success({});
+ std::vector<VkPhysicalDevice> devices(count); vr=vkEnumeratePhysicalDevices(instance,&count,devices.data());
  if(vr!=VK_SUCCESS) return Result<std::vector<AdapterInfo>>::failure(Status::backend_error,vk_message("vkEnumeratePhysicalDevices",vr));
  std::vector<AdapterInfo> result;
  for(auto physical:devices) {auto info=make_info(physical); if(info.api_major>1 || (info.api_major==1 && info.api_minor>=3)) result.push_back(std::move(info));}
