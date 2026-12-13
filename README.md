@@ -3,7 +3,7 @@
 
 GraphicsBridge is a C++20 graphics hardware abstraction library. The project is intended to provide a small, explicit resource and device API over real graphics implementations.
 
-> **Development status:** early MVP. The native Vulkan path currently discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, records buffer-copy commands, submits them to a graphics queue, and waits for completion. Render/compute pipelines and the Dawn/WebGPU backend are not implemented yet. Do not use this version as a complete renderer.
+> **Development status:** early MVP. The native Vulkan path discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, records buffer-copy and fill commands, submits them to a graphics queue, and uses explicit transfer-to-consumer barriers plus fence completion. An optional native Dawn/WebGPU backend is implemented for adapter/device creation, GPU-only buffers, buffer copies, zero fills, queue submission, and completion waits. Render/compute pipelines and Dawn host-visible staging/readback are not implemented yet. This is not a complete renderer.
 
 ## Implemented
 - C++20 public API with typed result/error values.
@@ -11,6 +11,9 @@ GraphicsBridge is a C++20 graphics hardware abstraction library. The project is 
 - Vulkan buffer allocation, host-visible mapping, and explicit unmapping.
 - One-time command recording for buffer copies, real queue submission, and fence-based completion.
 - Explicit unsupported-feature errors for backends not built into the library.
+- Optional native Dawn/WebGPU backend (`-DGB_ENABLE_DAWN=ON`) using an installed Dawn CMake package.
+- GPU buffer clear commands: arbitrary 32-bit fill values on Vulkan and zero-fill on Dawn.
+- Fence-based Vulkan submission and Dawn queue-work completion waits.
 - CMake build and installable package export.
 - Core tests, a Vulkan buffer example, and Windows/Linux CI definitions.
 
@@ -19,7 +22,7 @@ GraphicsBridge is a C++20 graphics hardware abstraction library. The project is 
 Requirements:
 - CMake 3.24+
 - C++20 compiler (MSVC, GCC, or Clang)
-- Vulkan 1.3 SDK/loader for the native backend
+- Vulkan 1.3 SDK/loader for the native backend; an installed Dawn CMake package for the optional WebGPU backend
 
 Build core without Vulkan:
 ```sh
@@ -30,7 +33,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Build with Vulkan:
 ```sh
-cmake -S . -B build -DGB_ENABLE_VULKAN=ON
+cmake -S . -B build -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=OFF
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
@@ -75,8 +78,8 @@ if (!buffer) {
 - Unsupported backends/features return explicit errors.
 - Public headers do not require Vulkan headers.
 - Buffer and device resources use RAII ownership.
-- A host-visible buffer requires a compatible host-visible, host-coherent Vulkan memory type in this MVP.
-- Command submission is currently synchronous and limited to buffer-copy operations; general-purpose asynchronous queues and render/compute pipelines are not implemented.
+- A host-visible Vulkan buffer requires a compatible host-visible, host-coherent memory type. Dawn host-visible mapping is currently reported as unsupported; use GPU-only Dawn buffers for now.
+- Command submission currently waits for completion and supports buffer copy/fill operations only; general-purpose asynchronous queues, textures, render/compute pipelines, and swapchains are not implemented.
 
 ## Roadmap
 1. Harden Vulkan memory selection and validation behavior.
