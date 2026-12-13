@@ -222,6 +222,9 @@ public:
             (has_usage(desc.usage, TextureUsage::storage) || !has_usage(desc.usage, TextureUsage::render_attachment)))
             return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,
                 "Depth textures must be render attachments and cannot use storage binding.");
+        if (desc.format == TextureFormat::bgra8_unorm && has_usage(desc.usage, TextureUsage::storage))
+            return Result<std::shared_ptr<Texture>>::failure(Status::unsupported_feature,
+                "BGRA8 storage textures require the optional bgra8unorm-storage device feature, which this backend does not request yet.");
         wgpu::TextureDescriptor descriptor{};
         descriptor.usage = convert_texture_usage(desc.usage);
         descriptor.dimension = wgpu::TextureDimension::e2D;
