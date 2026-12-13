@@ -35,6 +35,21 @@ if(GB_BUILD_EXAMPLES AND Vulkan_FOUND)
  target_link_libraries(gb-vulkan-buffer PRIVATE graphicsbridge)
 endif()
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+set(GB_WITH_VULKAN OFF)
+if(Vulkan_FOUND)
+ set(GB_WITH_VULKAN ON)
+endif()
+set_target_properties(graphicsbridge PROPERTIES EXPORT_NAME GraphicsBridge)
+configure_package_config_file(cmake/GraphicsBridgeConfig.cmake.in
+ ${CMAKE_CURRENT_BINARY_DIR}/GraphicsBridgeConfig.cmake
+ INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/GraphicsBridge)
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/GraphicsBridgeConfigVersion.cmake
+ VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(TARGETS graphicsbridge EXPORT GraphicsBridgeTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT GraphicsBridgeTargets NAMESPACE GraphicsBridge:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/GraphicsBridge)
+install(FILES
+ ${CMAKE_CURRENT_BINARY_DIR}/GraphicsBridgeConfig.cmake
+ ${CMAKE_CURRENT_BINARY_DIR}/GraphicsBridgeConfigVersion.cmake
+ DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/GraphicsBridge)
