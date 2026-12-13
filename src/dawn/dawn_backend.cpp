@@ -58,8 +58,6 @@ wgpu::BufferUsage convert_usage(BufferUsage usage) {
     if (has_usage(usage, BufferUsage::index)) flags |= wgpu::BufferUsage::Index;
     if (has_usage(usage, BufferUsage::uniform)) flags |= wgpu::BufferUsage::Uniform;
     if (has_usage(usage, BufferUsage::storage)) flags |= wgpu::BufferUsage::Storage;
-    if (has_usage(usage, BufferUsage::map_read)) flags |= wgpu::BufferUsage::MapRead;
-    if (has_usage(usage, BufferUsage::map_write)) flags |= wgpu::BufferUsage::MapWrite;
     return flags;
 }
 class DawnBuffer final : public Buffer {
@@ -168,8 +166,10 @@ public:
         const auto usage = convert_usage(desc.usage);
         if (static_cast<std::uint64_t>(usage) == 0)
             return Result<std::shared_ptr<Buffer>>::failure(Status::invalid_argument, "Buffer must declare at least one WebGPU usage.");
-        if (desc.host_visible)
-            return Result<std::shared_ptr<Buffer>>::failure(Status::unsupported_feature, "Host-visible buffer mapping is not yet implemented for the Dawn backend; request a GPU-only buffer.");
+        if (desc.host_visible || has_usage(desc.usage, BufferUsage::map_read) ||
+            has_usage(desc.usage, BufferUsage::map_write))
+            return Result<std::shared_ptr<Buffer>>::failure(Status::unsupported_feature,
+                "Dawn host-visible mapping and staging buffers are not implemented yet; do not request map_read, map_write, or host_visible on this backend.");
         wgpu::BufferDescriptor descriptor{};
         descriptor.size = desc.size;
         descriptor.usage = usage;
