@@ -1,0 +1,37 @@
+name: Dawn WebGPU
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "include/**"
+      - "src/dawn/**"
+      - "src/core/**"
+      - "tests/**"
+      - ".github/workflows/dawn.yml"
+jobs:
+  dawn-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ python3 git libvulkan-dev mesa-vulkan-drivers vulkan-tools libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+      - name: Fetch Dawn
+        run: git clone --depth 1 https://dawn.googlesource.com/dawn.git dawn-src
+      - name: Configure Dawn
+        run: cmake -S dawn-src -B dawn-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAWN_FETCH_DEPENDENCIES=ON -DDAWN_ENABLE_INSTALL=ON -DDAWN_BUILD_MONOLITHIC_LIBRARY=ON -DDAWN_ENABLE_VULKAN=ON
+      - name: Build Dawn WebGPU library
+        run: cmake --build dawn-build --target webgpu_dawn --parallel 2
+      - name: Install Dawn
+        run: cmake --install dawn-build --prefix "$RUNNER_TEMP/dawn-install"
+      - name: Configure GraphicsBridge with Vulkan and Dawn
+        run: cmake -S . -B build-dawn -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/dawn-install" -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=ON -DGB_BUILD_TESTS=ON
+      - name: Build GraphicsBridge
+        run: cmake --build build-dawn --parallel 2
+      - name: Run tests with Mesa lavapipe
+        shell: bash
+        run: |
+          ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$ICD"
+          VK_ICD_FILENAMES="$ICD" ctest --test-dir build-dawn --output-on-failure
