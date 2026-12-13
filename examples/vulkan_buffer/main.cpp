@@ -11,7 +11,6 @@ int main() {
  desc.size=1024U*1024U;
  desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination;
  desc.host_visible=true;
- desc.label="GraphicsBridge example buffer";
  auto buffer=device.value()->create_buffer(desc);
  if(!buffer) { std::cerr<<buffer.error().message()<<'\n'; return 1; }
  auto mapped=buffer.value()->map();
