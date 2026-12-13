@@ -19,6 +19,10 @@ int main() {
   auto dawn_src=dawn_device.value()->create_buffer(gpu_desc);
   auto dawn_dst=dawn_device.value()->create_buffer(gpu_desc);
   if(!dawn_src || !dawn_dst) return EXIT_FAILURE;
+  gb::TextureDesc dawn_texture_desc; dawn_texture_desc.width=64; dawn_texture_desc.height=64;
+  dawn_texture_desc.usage=gb::TextureUsage::sampled|gb::TextureUsage::render_attachment;
+  auto dawn_texture=dawn_device.value()->create_texture(dawn_texture_desc);
+  if(!dawn_texture || dawn_texture.value()->width()!=64 || dawn_texture.value()->height()!=64) return EXIT_FAILURE;
   auto dawn_encoder=dawn_device.value()->create_command_encoder();
   if(!dawn_encoder || !dawn_encoder.value()->clear_buffer(dawn_dst.value(),0,256)) return EXIT_FAILURE;
   if(!dawn_encoder.value()->copy_buffer(dawn_src.value(),dawn_dst.value(),256)) return EXIT_FAILURE;
@@ -55,6 +59,14 @@ int main() {
  if(duplicate_unmap || duplicate_unmap.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  gb::BufferDesc fill_desc; fill_desc.size=256; fill_desc.usage=gb::BufferUsage::copy_destination; fill_desc.host_visible=true;
  auto fill_buffer=device.value()->create_buffer(fill_desc);
+ gb::TextureDesc texture_desc; texture_desc.width=128; texture_desc.height=96;
+ texture_desc.usage=gb::TextureUsage::sampled|gb::TextureUsage::render_attachment|gb::TextureUsage::copy_destination;
+ auto texture=device.value()->create_texture(texture_desc);
+ if(!texture || texture.value()->width()!=128 || texture.value()->height()!=96) return EXIT_FAILURE;
+ gb::TextureDesc depth_desc; depth_desc.width=128; depth_desc.height=96;
+ depth_desc.format=gb::TextureFormat::depth24_stencil8; depth_desc.usage=gb::TextureUsage::render_attachment;
+ auto depth_texture=device.value()->create_texture(depth_desc);
+ if(!depth_texture || depth_texture.value()->format()!=gb::TextureFormat::depth24_stencil8) return EXIT_FAILURE;
  if(!fill_buffer) return EXIT_FAILURE;
  auto fill_encoder=device.value()->create_command_encoder();
  if(!fill_encoder || !fill_encoder.value()->clear_buffer(fill_buffer.value(),0x2AU,256)) return EXIT_FAILURE;
