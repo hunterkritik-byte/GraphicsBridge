@@ -1,48 +1,89 @@
 # GraphicsBridge
 **One API. Multiple graphics backends. Cross-platform GPU infrastructure.**
 
-GraphicsBridge is a C++20 graphics hardware abstraction library. It provides an explicit API for GPU adapter discovery, device creation, and resource management.
+GraphicsBridge is a C++20 graphics hardware abstraction library. The project is intended to provide a small, explicit resource and device API over real graphics implementations.
 
-> **Status:** early development. The core API is being established. Native Vulkan support is under active implementation; Dawn/WebGPU is planned and is not currently available. This is not yet a production-ready renderer.
+> **Development status:** early MVP. The native Vulkan path currently discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, and waits for the device to become idle. Command recording, queue submission, rendering pipelines, and the Dawn/WebGPU backend are not implemented yet. Do not use this version as a complete renderer.
 
-## Current implementation
-- C++20 public API and typed error results.
-- Explicit Vulkan and Dawn backend identifiers.
-- Optional native Vulkan 1.3 target, enabled when a compatible SDK is found.
-- Core unit tests.
-- Unsupported backends return an explicit unsupported-feature error. No simulated GPU or fake adapter is substituted.
+## Implemented
+- C++20 public API with typed result/error values.
+- Native Vulkan 1.3 adapter enumeration and logical-device creation.
+- Vulkan buffer allocation, host-visible mapping, and explicit unmapping.
+- Explicit unsupported-feature errors for backends not built into the library.
+- CMake build and installable package export.
+- Core tests, a Vulkan buffer example, and Windows/Linux CI definitions.
 
 ## Build
-Requirements: CMake 3.24+, C++20 compiler. Vulkan 1.3 SDK/loader is required for the Vulkan target.
 
-Core build without Vulkan:
+Requirements:
+- CMake 3.24+
+- C++20 compiler (MSVC, GCC, or Clang)
+- Vulkan 1.3 SDK/loader for the native backend
+
+Build core without Vulkan:
 ```sh
 cmake -S . -B build -DGB_ENABLE_VULKAN=OFF
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Build with Vulkan when the SDK is installed:
+Build with Vulkan:
 ```sh
 cmake -S . -B build -DGB_ENABLE_VULKAN=ON
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-## Engineering rules
-- No silent feature emulation.
-- Backend-specific details stay out of public headers.
-- Resource ownership uses RAII.
-- Feature and usage validation occurs before backend calls.
-- CI claims reflect actual test results; hardware-specific behavior is not claimed without verification.
+Run the real Vulkan buffer example:
+```sh
+./build/gb-vulkan-buffer
+```
+On multi-configuration generators, the executable may be under the Release configuration directory.
+
+## Minimal API example
+
+```cpp
+#include <graphicsbridge/graphicsbridge.hpp>
+
+auto adapters = gb::enumerate_adapters(gb::Backend::vulkan);
+if (!adapters || adapters.value().empty()) {
+    // Handle the reported error or absence of a Vulkan 1.3 adapter.
+    return;
+}
+
+auto device = gb::create_device(gb::Backend::vulkan, adapters.value().front());
+if (!device) {
+    // Handle device creation failure.
+    return;
+}
+
+gb::BufferDesc desc;
+desc.size = 4096;
+desc.usage = gb::BufferUsage::copy_source | gb::BufferUsage::copy_destination;
+desc.host_visible = true;
+
+auto buffer = device.value()->create_buffer(desc);
+if (!buffer) {
+    // Handle allocation failure.
+    return;
+}
+```
+
+## Engineering guarantees and limits
+- No fake adapters or simulated rendering paths.
+- Unsupported backends/features return explicit errors.
+- Public headers do not require Vulkan headers.
+- Buffer and device resources use RAII ownership.
+- A host-visible buffer requires a compatible host-visible, host-coherent Vulkan memory type in this MVP.
+- The current API does not yet expose command buffers, queue submission, synchronization primitives, or render/compute pipelines.
 
 ## Roadmap
-1. Core API and CI.
-2. Native Vulkan adapter/device and buffer lifecycle.
-3. Real Dawn/WebGPU adapter/device and resource lifecycle.
-4. Command recording and submission.
-5. Cross-backend conformance and examples.
-6. Diagnostics, packaging, API stability, and production hardening.
+1. Harden Vulkan memory selection and validation behavior.
+2. Add command pools, command encoders, queue submission, and synchronization.
+3. Implement Dawn/WebGPU as a real second backend.
+4. Add shared render/compute pipeline and shader abstractions.
+5. Add backend conformance, stress, and performance tests.
+6. Stabilize the public API and publish package documentation.
 
 ## License
 Apache-2.0. See LICENSE.
