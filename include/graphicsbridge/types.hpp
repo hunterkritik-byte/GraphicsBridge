@@ -13,5 +13,5 @@ enum class BufferUsage:std::uint32_t { none=0,map_read=1U<<0U,map_write=1U<<1U,c
 constexpr BufferUsage operator|(BufferUsage a,BufferUsage b) noexcept { return static_cast<BufferUsage>(static_cast<std::uint32_t>(a)|static_cast<std::uint32_t>(b)); }
 constexpr BufferUsage operator&(BufferUsage a,BufferUsage b) noexcept { return static_cast<BufferUsage>(static_cast<std::uint32_t>(a)&static_cast<std::uint32_t>(b)); }
 constexpr bool has_usage(BufferUsage value,BufferUsage flag) noexcept { return (value&flag)!=BufferUsage::none; }
-struct BufferDesc { std::uint64_t size{0}; BufferUsage usage{BufferUsage::none}; bool host_visible{false}; std::string label; };
+struct BufferDesc { std::uint64_t size{0}; BufferUsage usage{BufferUsage::none}; bool host_visible{false}; };
 }
