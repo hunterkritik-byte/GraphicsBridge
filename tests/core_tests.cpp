@@ -35,6 +35,16 @@ int main() {
  if(!buffer.value()->unmap()) return EXIT_FAILURE;
  auto duplicate_unmap=buffer.value()->unmap();
  if(duplicate_unmap || duplicate_unmap.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
+ gb::BufferDesc fill_desc; fill_desc.size=256; fill_desc.usage=gb::BufferUsage::copy_destination; fill_desc.host_visible=true;
+ auto fill_buffer=device.value()->create_buffer(fill_desc);
+ if(!fill_buffer) return EXIT_FAILURE;
+ auto fill_encoder=device.value()->create_command_encoder();
+ if(!fill_encoder || !fill_encoder.value()->clear_buffer(fill_buffer.value(),0x2AU,256)) return EXIT_FAILURE;
+ auto fill_commands=fill_encoder.value()->finish();
+ if(!fill_commands || !device.value()->submit(fill_commands.value())) return EXIT_FAILURE;
+ auto fill_mapped=fill_buffer.value()->map();
+ if(!fill_mapped || fill_mapped.value()[0]!=std::byte{0x2A}) return EXIT_FAILURE;
+ if(!fill_buffer.value()->unmap()) return EXIT_FAILURE;
  auto destination=device.value()->create_buffer(desc);
  if(!destination) return EXIT_FAILURE;
  auto encoder=device.value()->create_command_encoder();
