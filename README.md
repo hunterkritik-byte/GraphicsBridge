@@ -80,9 +80,9 @@ if (!buffer) {
 
 ## Roadmap
 1. Harden Vulkan memory selection and validation behavior.
-2. Add command pools, command encoders, queue submission, and synchronization.
+2. Harden Vulkan memory selection, resource validation, and diagnostics.
 3. Implement Dawn/WebGPU as a real second backend.
-4. Add shared render/compute pipeline and shader abstractions.
+4. Add render/compute pipelines, shader modules, and asynchronous submission.
 5. Add backend conformance, stress, and performance tests.
 6. Stabilize the public API and publish package documentation.
 
