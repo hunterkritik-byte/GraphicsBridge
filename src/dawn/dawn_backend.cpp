@@ -4,6 +4,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -197,21 +198,30 @@ public:
     }
     Result<void> wait_idle() override {
         std::lock_guard<std::mutex> lock(context_->queue_mutex);
-        struct Completion { bool done{false}; wgpu::QueueWorkDoneStatus status{wgpu::QueueWorkDoneStatus::Unknown}; };
+        struct Completion {
+            std::mutex mutex;
+            std::condition_variable ready;
+            bool done{false};
+            wgpu::QueueWorkDoneStatus status{wgpu::QueueWorkDoneStatus::Unknown};
+        };
         Completion completion;
         wgpu::QueueWorkDoneCallbackInfo callback{};
-        callback.mode = wgpu::CallbackMode::WaitAnyOnly;
+        callback.mode = wgpu::CallbackMode::AllowSpontaneous;
         callback.callback = [](wgpu::QueueWorkDoneStatus status, wgpu::StringView,
                                 void* userdata1, void*) {
             auto* state = static_cast<Completion*>(userdata1);
-            state->status = status;
-            state->done = true;
+            {
+                std::lock_guard<std::mutex> guard(state->mutex);
+                state->status = status;
+                state->done = true;
+            }
+            state->ready.notify_one();
         };
         callback.userdata1 = &completion;
-        const auto future = context_->queue.OnSubmittedWorkDone(callback);
-        const auto waited = context_->instance.WaitAny(future, std::numeric_limits<std::uint64_t>::max());
-        if (waited != wgpu::WaitStatus::Success || !completion.done ||
-            completion.status != wgpu::QueueWorkDoneStatus::Success)
+        (void)context_->queue.OnSubmittedWorkDone(callback);
+        std::unique_lock<std::mutex> wait_lock(completion.mutex);
+        completion.ready.wait(wait_lock, [&completion] { return completion.done; });
+        if (completion.status != wgpu::QueueWorkDoneStatus::Success)
             return Result<void>::failure(Status::backend_error, "Dawn queue completion wait failed.");
         return Result<void>::success();
     }
