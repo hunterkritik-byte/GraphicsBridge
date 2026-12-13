@@ -1,0 +1,237 @@
+#include "graphicsbridge/device.hpp"
+
+#include <dawn/native/DawnNative.h>
+#include <webgpu/webgpu_cpp.h>
+
+#include <atomic>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gb::detail {
+namespace {
+std::string view_string(wgpu::StringView value) {
+    return value.data == nullptr ? std::string{} : std::string(value.data, value.length);
+}
+DeviceType convert_type(wgpu::AdapterType type) {
+    switch (type) {
+    case wgpu::AdapterType::IntegratedGPU: return DeviceType::integrated_gpu;
+    case wgpu::AdapterType::DiscreteGPU: return DeviceType::discrete_gpu;
+    case wgpu::AdapterType::CPU: return DeviceType::cpu;
+    default: return DeviceType::other;
+    }
+}
+AdapterInfo get_info(const dawn::native::Adapter& native_adapter) {
+    auto adapter = wgpu::Adapter::Acquire(native_adapter.Get());
+    wgpu::AdapterInfo properties{};
+    const auto status = adapter.GetInfo(&properties);
+    AdapterInfo result;
+    if (status == wgpu::Status::Success) {
+        result.name = view_string(properties.device);
+        result.vendor_id = properties.vendorID;
+        result.device_id = properties.deviceID;
+        result.type = convert_type(properties.adapterType);
+    }
+    result.backend = Backend::dawn;
+    return result;
+}
+struct DawnContext {
+    explicit DawnContext(std::unique_ptr<dawn::native::Instance> native)
+        : native_instance(std::move(native)),
+          instance(wgpu::Instance::Acquire(native_instance->Get())) {}
+    std::unique_ptr<dawn::native::Instance> native_instance;
+    wgpu::Instance instance;
+    dawn::native::Adapter native_adapter;
+    wgpu::Device device;
+    wgpu::Queue queue;
+    std::mutex queue_mutex;
+};
+wgpu::BufferUsage convert_usage(BufferUsage usage) {
+    auto flags = static_cast<wgpu::BufferUsage>(0);
+    if (has_usage(usage, BufferUsage::copy_source)) flags |= wgpu::BufferUsage::CopySrc;
+    if (has_usage(usage, BufferUsage::copy_destination)) flags |= wgpu::BufferUsage::CopyDst;
+    if (has_usage(usage, BufferUsage::vertex)) flags |= wgpu::BufferUsage::Vertex;
+    if (has_usage(usage, BufferUsage::index)) flags |= wgpu::BufferUsage::Index;
+    if (has_usage(usage, BufferUsage::uniform)) flags |= wgpu::BufferUsage::Uniform;
+    if (has_usage(usage, BufferUsage::storage)) flags |= wgpu::BufferUsage::Storage;
+    if (has_usage(usage, BufferUsage::map_read)) flags |= wgpu::BufferUsage::MapRead;
+    if (has_usage(usage, BufferUsage::map_write)) flags |= wgpu::BufferUsage::MapWrite;
+    return flags;
+}
+class DawnBuffer final : public Buffer {
+public:
+    DawnBuffer(std::shared_ptr<DawnContext> context, wgpu::Buffer buffer,
+               std::uint64_t size, BufferUsage usage)
+        : context_(std::move(context)), buffer_(std::move(buffer)), size_(size), usage_(usage) {}
+    std::uint64_t size() const noexcept override { return size_; }
+    Result<std::span<std::byte>> map() override {
+        return Result<std::span<std::byte>>::failure(
+            Status::unsupported_feature,
+            "Synchronous host mapping is not exposed by this GraphicsBridge Dawn adapter yet; use queue uploads/readback in the upcoming staging-buffer API.");
+    }
+    Result<void> unmap() override {
+        return Result<void>::failure(Status::unsupported_feature,
+                                     "This Dawn buffer was not mapped through GraphicsBridge.");
+    }
+    [[nodiscard]] wgpu::Buffer handle() const { return buffer_; }
+    [[nodiscard]] BufferUsage usage() const noexcept { return usage_; }
+    [[nodiscard]] const DawnContext* context() const noexcept { return context_.get(); }
+private:
+    std::shared_ptr<DawnContext> context_;
+    wgpu::Buffer buffer_;
+    std::uint64_t size_{0};
+    BufferUsage usage_{BufferUsage::none};
+};
+class DawnCommandBuffer final : public CommandBuffer {
+public:
+    DawnCommandBuffer(std::shared_ptr<DawnContext> context, wgpu::CommandBuffer command,
+                      std::vector<std::shared_ptr<Buffer>> keep_alive)
+        : context_(std::move(context)), command_(std::move(command)),
+          keep_alive_(std::move(keep_alive)) {}
+    [[nodiscard]] wgpu::CommandBuffer handle() const { return command_; }
+    [[nodiscard]] const DawnContext* context() const noexcept { return context_.get(); }
+    [[nodiscard]] bool mark_submitted() noexcept {
+        bool expected = false;
+        return submitted_.compare_exchange_strong(expected, true);
+    }
+private:
+    std::shared_ptr<DawnContext> context_;
+    wgpu::CommandBuffer command_;
+    std::vector<std::shared_ptr<Buffer>> keep_alive_;
+    std::atomic<bool> submitted_{false};
+};
+class DawnCommandEncoder final : public CommandEncoder {
+public:
+    DawnCommandEncoder(std::shared_ptr<DawnContext> context, wgpu::CommandEncoder encoder)
+        : context_(std::move(context)), encoder_(std::move(encoder)) {}
+    Result<void> copy_buffer(const std::shared_ptr<Buffer>& source,
+                             const std::shared_ptr<Buffer>& destination,
+                             std::uint64_t size) override {
+        if (finished_) return Result<void>::failure(Status::invalid_argument, "Command encoder is already finished.");
+        auto src = std::dynamic_pointer_cast<DawnBuffer>(source);
+        auto dst = std::dynamic_pointer_cast<DawnBuffer>(destination);
+        if (!src || !dst || src->context() != context_.get() || dst->context() != context_.get())
+            return Result<void>::failure(Status::invalid_argument, "Both buffers must belong to this Dawn device.");
+        if (src == dst || size == 0 || size > src->size() || size > dst->size() || (size % 4U) != 0U)
+            return Result<void>::failure(Status::invalid_argument, "WebGPU buffer copies require distinct buffers and a non-zero, 4-byte-aligned size within both buffers.");
+        if (!has_usage(src->usage(), BufferUsage::copy_source) ||
+            !has_usage(dst->usage(), BufferUsage::copy_destination))
+            return Result<void>::failure(Status::invalid_argument, "Buffer usage flags do not permit this copy operation.");
+        encoder_.CopyBufferToBuffer(src->handle(), 0, dst->handle(), 0, size);
+        keep_alive_.push_back(source);
+        keep_alive_.push_back(destination);
+        return Result<void>::success();
+    }
+    Result<std::shared_ptr<CommandBuffer>> finish() override {
+        if (finished_) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::invalid_argument, "Command encoder is already finished.");
+        auto command = encoder_.Finish();
+        if (!command) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::backend_error, "Dawn failed to finish the command encoder.");
+        finished_ = true;
+        return Result<std::shared_ptr<CommandBuffer>>::success(
+            std::make_shared<DawnCommandBuffer>(context_, std::move(command), std::move(keep_alive_)));
+    }
+private:
+    std::shared_ptr<DawnContext> context_;
+    wgpu::CommandEncoder encoder_;
+    std::vector<std::shared_ptr<Buffer>> keep_alive_;
+    bool finished_{false};
+};
+class DawnDevice final : public Device {
+public:
+    DawnDevice(std::shared_ptr<DawnContext> context, AdapterInfo info)
+        : context_(std::move(context)), info_(std::move(info)) {}
+    const AdapterInfo& adapter_info() const noexcept override { return info_; }
+    Result<std::shared_ptr<Buffer>> create_buffer(const BufferDesc& desc) override {
+        if (desc.size == 0 || desc.size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
+            (desc.size % 4U) != 0U)
+            return Result<std::shared_ptr<Buffer>>::failure(Status::invalid_argument, "WebGPU buffer size must be non-zero, 4-byte aligned, and fit in host address space.");
+        const auto usage = convert_usage(desc.usage);
+        if (static_cast<std::uint64_t>(usage) == 0)
+            return Result<std::shared_ptr<Buffer>>::failure(Status::invalid_argument, "Buffer must declare at least one WebGPU usage.");
+        if (desc.host_visible)
+            return Result<std::shared_ptr<Buffer>>::failure(Status::unsupported_feature, "Host-visible buffer mapping is not yet implemented for the Dawn backend; request a GPU-only buffer.");
+        wgpu::BufferDescriptor descriptor{};
+        descriptor.size = desc.size;
+        descriptor.usage = usage;
+        descriptor.mappedAtCreation = false;
+        auto buffer = context_->device.CreateBuffer(&descriptor);
+        if (!buffer) return Result<std::shared_ptr<Buffer>>::failure(Status::out_of_memory, "Dawn failed to create the requested WebGPU buffer.");
+        return Result<std::shared_ptr<Buffer>>::success(
+            std::make_shared<DawnBuffer>(context_, std::move(buffer), desc.size, desc.usage));
+    }
+    Result<std::unique_ptr<CommandEncoder>> create_command_encoder() override {
+        wgpu::CommandEncoderDescriptor descriptor{};
+        auto encoder = context_->device.CreateCommandEncoder(&descriptor);
+        if (!encoder) return Result<std::unique_ptr<CommandEncoder>>::failure(Status::backend_error, "Dawn failed to create a command encoder.");
+        return Result<std::unique_ptr<CommandEncoder>>::success(
+            std::make_unique<DawnCommandEncoder>(context_, std::move(encoder)));
+    }
+    Result<void> submit(const std::shared_ptr<CommandBuffer>& command_buffer) override {
+        auto command = std::dynamic_pointer_cast<DawnCommandBuffer>(command_buffer);
+        if (!command || command->context() != context_.get())
+            return Result<void>::failure(Status::invalid_argument, "Command buffer belongs to a different backend or device.");
+        if (!command->mark_submitted())
+            return Result<void>::failure(Status::invalid_argument, "A one-time command buffer cannot be submitted more than once.");
+        const auto handle = command->handle();
+        context_->queue.Submit(1, &handle);
+        return wait_idle();
+    }
+    Result<void> wait_idle() override {
+        std::lock_guard<std::mutex> lock(context_->queue_mutex);
+        struct Completion { bool done{false}; wgpu::QueueWorkDoneStatus status{wgpu::QueueWorkDoneStatus::Unknown}; };
+        Completion completion;
+        wgpu::QueueWorkDoneCallbackInfo callback{};
+        callback.mode = wgpu::CallbackMode::WaitAnyOnly;
+        callback.callback = [](wgpu::QueueWorkDoneStatus status, wgpu::StringView,
+                                void* userdata1, void*) {
+            auto* state = static_cast<Completion*>(userdata1);
+            state->status = status;
+            state->done = true;
+        };
+        callback.userdata1 = &completion;
+        const auto future = context_->queue.OnSubmittedWorkDone(callback);
+        const auto waited = context_->instance.WaitAny(future, std::numeric_limits<std::uint64_t>::max());
+        if (waited != wgpu::WaitStatus::Success || !completion.done ||
+            completion.status != wgpu::QueueWorkDoneStatus::Success)
+            return Result<void>::failure(Status::backend_error, "Dawn queue completion wait failed.");
+        return Result<void>::success();
+    }
+private:
+    std::shared_ptr<DawnContext> context_;
+    AdapterInfo info_;
+};
+}
+Result<std::vector<AdapterInfo>> enumerate_dawn_adapters() {
+    auto instance = std::make_unique<dawn::native::Instance>();
+    const auto adapters = instance->EnumerateAdapters();
+    std::vector<AdapterInfo> result;
+    result.reserve(adapters.size());
+    for (const auto& adapter : adapters) {
+        auto info = get_info(adapter);
+        if (!info.name.empty()) result.push_back(std::move(info));
+    }
+    return Result<std::vector<AdapterInfo>>::success(std::move(result));
+}
+Result<std::unique_ptr<Device>> create_dawn_device(const AdapterInfo& requested, const DeviceDesc&) {
+    auto native_instance = std::make_unique<dawn::native::Instance>();
+    const auto adapters = native_instance->EnumerateAdapters();
+    for (const auto& adapter : adapters) {
+        const auto info = get_info(adapter);
+        if (info.name != requested.name || info.vendor_id != requested.vendor_id ||
+            info.device_id != requested.device_id) continue;
+        auto context = std::make_shared<DawnContext>(std::move(native_instance));
+        context->native_adapter = adapter;
+        const auto raw_device = context->native_adapter.CreateDevice(nullptr);
+        if (raw_device == nullptr)
+            return Result<std::unique_ptr<Device>>::failure(Status::backend_error, "Dawn could not create a WebGPU device for the selected adapter.");
+        context->device = wgpu::Device::Acquire(raw_device);
+        context->queue = context->device.GetQueue();
+        return Result<std::unique_ptr<Device>>::success(
+            std::make_unique<DawnDevice>(std::move(context), info));
+    }
+    return Result<std::unique_ptr<Device>>::failure(Status::not_found, "No matching Dawn/WebGPU adapter was found.");
+}
+} // namespace gb::detail
