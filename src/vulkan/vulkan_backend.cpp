@@ -293,7 +293,10 @@ public:
   if(create.format==VK_FORMAT_UNDEFINED) return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,"Unsupported texture format.");
   create.extent={desc.width,desc.height,1}; create.mipLevels=desc.mip_levels; create.arrayLayers=1;
   create.samples=VK_SAMPLE_COUNT_1_BIT; create.tiling=VK_IMAGE_TILING_OPTIMAL;
-  create.usage=convert_texture_usage(desc.usage); create.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  create.usage=convert_texture_usage(desc.usage);
+  if(depth) create.usage&=~VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  else create.usage&=~VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  create.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   create.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
   VkImage image=VK_NULL_HANDLE; VkResult vr=vkCreateImage(context_->device,&create,nullptr,&image);
   if(vr!=VK_SUCCESS) return Result<std::shared_ptr<Texture>>::failure(Status::backend_error,vk_message("vkCreateImage",vr));
