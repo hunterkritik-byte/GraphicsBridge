@@ -3,12 +3,13 @@
 
 GraphicsBridge is a C++20 graphics hardware abstraction library. The project is intended to provide a small, explicit resource and device API over real graphics implementations.
 
-> **Development status:** early MVP. The native Vulkan path currently discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, and waits for the device to become idle. Command recording, queue submission, rendering pipelines, and the Dawn/WebGPU backend are not implemented yet. Do not use this version as a complete renderer.
+> **Development status:** early MVP. The native Vulkan path currently discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, records buffer-copy commands, submits them to a graphics queue, and waits for completion. Render/compute pipelines and the Dawn/WebGPU backend are not implemented yet. Do not use this version as a complete renderer.
 
 ## Implemented
 - C++20 public API with typed result/error values.
 - Native Vulkan 1.3 adapter enumeration and logical-device creation.
 - Vulkan buffer allocation, host-visible mapping, and explicit unmapping.
+- One-time command recording for buffer copies, real queue submission, and fence-based completion.
 - Explicit unsupported-feature errors for backends not built into the library.
 - CMake build and installable package export.
 - Core tests, a Vulkan buffer example, and Windows/Linux CI definitions.
@@ -75,7 +76,7 @@ if (!buffer) {
 - Public headers do not require Vulkan headers.
 - Buffer and device resources use RAII ownership.
 - A host-visible buffer requires a compatible host-visible, host-coherent Vulkan memory type in this MVP.
-- The current API does not yet expose command buffers, queue submission, synchronization primitives, or render/compute pipelines.
+- Command submission is currently synchronous and limited to buffer-copy operations; general-purpose asynchronous queues and render/compute pipelines are not implemented.
 
 ## Roadmap
 1. Harden Vulkan memory selection and validation behavior.
