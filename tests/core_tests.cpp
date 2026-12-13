@@ -15,13 +15,20 @@ int main() {
  if(adapters.value().empty()) { std::cerr<<"No Vulkan 1.3 adapters available\n"; return EXIT_FAILURE; }
  auto device=gb::create_device(gb::Backend::vulkan,adapters.value().front());
  if(!device) { std::cerr<<"Vulkan device creation failed: "<<device.error().message()<<'\n'; return EXIT_FAILURE; }
+ gb::BufferDesc invalid_desc;
+ auto zero_size=device.value()->create_buffer(invalid_desc);
+ if(zero_size || zero_size.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  gb::BufferDesc desc; desc.size=4096; desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination; desc.host_visible=true; desc.label="core-test-buffer";
  auto buffer=device.value()->create_buffer(desc);
  if(!buffer) { std::cerr<<"Vulkan buffer creation failed: "<<buffer.error().message()<<'\n'; return EXIT_FAILURE; }
  auto mapped=buffer.value()->map();
  if(!mapped || mapped.value().size()!=4096) return EXIT_FAILURE;
  mapped.value()[0]=std::byte{0x2A};
+ auto duplicate_map=buffer.value()->map();
+ if(duplicate_map || duplicate_map.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  if(!buffer.value()->unmap()) return EXIT_FAILURE;
+ auto duplicate_unmap=buffer.value()->unmap();
+ if(duplicate_unmap || duplicate_unmap.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  if(!device.value()->wait_idle()) return EXIT_FAILURE;
 #endif
  std::cout<<"GraphicsBridge tests passed\n";
