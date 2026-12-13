@@ -172,13 +172,13 @@ public:
   if(!has_usage(src->usage(),BufferUsage::copy_source) || !has_usage(dst->usage(),BufferUsage::copy_destination)) return Result<void>::failure(Status::invalid_argument,"Buffer usage flags do not permit this copy operation.");
   VkBufferCopy region{}; region.size=static_cast<VkDeviceSize>(size);
   vkCmdCopyBuffer(command_,src->handle(),dst->handle(),1,&region);
-  if(dst->host_visible()) {
-   VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-   barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
-   barrier.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED; barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-   barrier.buffer=dst->handle(); barrier.offset=0; barrier.size=static_cast<VkDeviceSize>(size);
-   vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&barrier,0,nullptr);
-  }
+  VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+  barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  VkPipelineStageFlags destination_stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
+  if(dst->host_visible()) {barrier.dstAccessMask|=VK_ACCESS_HOST_READ_BIT; destination_stage|=VK_PIPELINE_STAGE_HOST_BIT;}
+  barrier.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED; barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  barrier.buffer=dst->handle(); barrier.offset=0; barrier.size=static_cast<VkDeviceSize>(size);
+  vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,destination_stage,0,0,nullptr,1,&barrier,0,nullptr);
   keep_alive_.push_back(source); keep_alive_.push_back(destination);
   return Result<void>::success();
  }
