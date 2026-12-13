@@ -13,7 +13,7 @@ The current Vulkan implementation:
 6. Maps/unmaps host-visible coherent allocations.
 7. Waits for the logical device to become idle.
 
-The implementation intentionally does not yet expose command submission or rendering. A created device and buffer are real Vulkan objects, but this is not yet a complete rendering abstraction.
+The implementation also creates transient command pools, records validated buffer-copy operations, submits one-time command buffers to the graphics queue, and waits on a fence before returning. Command buffers retain referenced buffers so their resources remain alive until the command object is released. Submission is currently synchronous. Render/compute pipelines, shader modules, and general asynchronous queue management are not implemented. A created device, buffer, command buffer, and queue submission are real Vulkan objects, but this is not yet a complete rendering abstraction.
 
 ## Resource lifetime
 A shared internal Vulkan context owns the instance and logical device. Device and buffer wrappers retain the context, so the Vulkan device outlives resources that depend on it. Buffer destruction releases the VkBuffer before freeing its bound VkDeviceMemory.
