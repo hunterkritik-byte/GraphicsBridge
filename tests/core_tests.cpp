@@ -32,13 +32,13 @@ int main() {
  auto destination=device.value()->create_buffer(desc);
  if(!destination) return EXIT_FAILURE;
  auto encoder=device.value()->create_command_encoder();
- if(!encoder) { std::cerr<<encoder.error().message()<<'\\n'; return EXIT_FAILURE; }
+ if(!encoder) { std::cerr<<encoder.error().message()<<'\n'; return EXIT_FAILURE; }
  auto recorded=encoder.value()->copy_buffer(buffer.value(),destination.value(),4096);
- if(!recorded) { std::cerr<<recorded.error().message()<<'\\n'; return EXIT_FAILURE; }
+ if(!recorded) { std::cerr<<recorded.error().message()<<'\n'; return EXIT_FAILURE; }
  auto commands=encoder.value()->finish();
- if(!commands) { std::cerr<<commands.error().message()<<'\\n'; return EXIT_FAILURE; }
+ if(!commands) { std::cerr<<commands.error().message()<<'\n'; return EXIT_FAILURE; }
  auto submitted=device.value()->submit(commands.value());
- if(!submitted) { std::cerr<<submitted.error().message()<<'\\n'; return EXIT_FAILURE; }
+ if(!submitted) { std::cerr<<submitted.error().message()<<'\n'; return EXIT_FAILURE; }
  auto duplicate_submit=device.value()->submit(commands.value());
  if(duplicate_submit || duplicate_submit.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  auto copied=destination.value()->map();
