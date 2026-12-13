@@ -145,6 +145,37 @@ private:
  std::shared_ptr<Context> context_; VkBuffer buffer_{VK_NULL_HANDLE}; VkDeviceMemory memory_{VK_NULL_HANDLE};
  VkDeviceSize size_{0}; bool host_visible_{false}; bool mapped_{false}; BufferUsage usage_{BufferUsage::none};
 };
+class VulkanTexture final:public Texture {
+public:
+ VulkanTexture(std::shared_ptr<Context> context,VkImage image,VkDeviceMemory memory,const TextureDesc& desc)
+ :context_(std::move(context)),image_(image),memory_(memory),desc_(desc){}
+ ~VulkanTexture() override {
+  if(image_!=VK_NULL_HANDLE) vkDestroyImage(context_->device,image_,nullptr);
+  if(memory_!=VK_NULL_HANDLE) vkFreeMemory(context_->device,memory_,nullptr);
+ }
+ std::uint32_t width() const noexcept override {return desc_.width;}
+ std::uint32_t height() const noexcept override {return desc_.height;}
+ TextureFormat format() const noexcept override {return desc_.format;}
+private:
+ std::shared_ptr<Context> context_; VkImage image_{VK_NULL_HANDLE}; VkDeviceMemory memory_{VK_NULL_HANDLE}; TextureDesc desc_;
+};
+VkFormat convert_format(TextureFormat format) {
+ switch(format) {
+ case TextureFormat::rgba8_unorm:return VK_FORMAT_R8G8B8A8_UNORM;
+ case TextureFormat::bgra8_unorm:return VK_FORMAT_B8G8R8A8_UNORM;
+ case TextureFormat::depth24_stencil8:return VK_FORMAT_D24_UNORM_S8_UINT;
+ }
+ return VK_FORMAT_UNDEFINED;
+}
+VkImageUsageFlags convert_texture_usage(TextureUsage usage) {
+ VkImageUsageFlags flags=0;
+ if(has_usage(usage,TextureUsage::copy_source)) flags|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+ if(has_usage(usage,TextureUsage::copy_destination)) flags|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+ if(has_usage(usage,TextureUsage::sampled)) flags|=VK_IMAGE_USAGE_SAMPLED_BIT;
+ if(has_usage(usage,TextureUsage::storage)) flags|=VK_IMAGE_USAGE_STORAGE_BIT;
+ if(has_usage(usage,TextureUsage::render_attachment)) flags|=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+ return flags;
+}
 class VulkanCommandBuffer final:public CommandBuffer {
 public:
  VulkanCommandBuffer(std::shared_ptr<Context> context,VkCommandPool pool,VkCommandBuffer command,std::vector<std::shared_ptr<Buffer>> keep_alive)
@@ -247,6 +278,40 @@ public:
   vr=vkBindBufferMemory(context_->device,buffer,memory,0);
   if(vr!=VK_SUCCESS) {vkFreeMemory(context_->device,memory,nullptr);vkDestroyBuffer(context_->device,buffer,nullptr);return Result<std::shared_ptr<Buffer>>::failure(Status::backend_error,vk_message("vkBindBufferMemory",vr));}
   return Result<std::shared_ptr<Buffer>>::success(std::make_shared<VulkanBuffer>(context_,buffer,memory,create.size,host_visible,desc.usage));
+ }
+ Result<std::shared_ptr<Texture>> create_texture(const TextureDesc& desc) override {
+  if(desc.width==0 || desc.height==0 || desc.mip_levels==0 || desc.usage==TextureUsage::none)
+   return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,"Texture dimensions, mip levels, and usage must be non-zero.");
+  std::uint32_t max_mips=1; for(std::uint32_t dimension=std::max(desc.width,desc.height);dimension>1;dimension>>=1U) ++max_mips;
+  if(desc.mip_levels>max_mips) return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,"Texture mip count exceeds the dimensions.");
+  const bool depth=desc.format==TextureFormat::depth24_stencil8;
+  if((depth && (has_usage(desc.usage,TextureUsage::storage)||has_usage(desc.usage,TextureUsage::render_attachment)==false)) ||
+     (!depth && has_usage(desc.usage,TextureUsage::render_attachment) && convert_format(desc.format)==VK_FORMAT_UNDEFINED))
+   return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,"Texture format and usage combination is invalid.");
+  VkImageCreateInfo create{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  create.imageType=VK_IMAGE_TYPE_2D; create.format=convert_format(desc.format);
+  if(create.format==VK_FORMAT_UNDEFINED) return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,"Unsupported texture format.");
+  create.extent={desc.width,desc.height,1}; create.mipLevels=desc.mip_levels; create.arrayLayers=1;
+  create.samples=VK_SAMPLE_COUNT_1_BIT; create.tiling=VK_IMAGE_TILING_OPTIMAL;
+  create.usage=convert_texture_usage(desc.usage);
+  if(depth) create.usage&=~VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  else create.usage&=~VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  create.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  create.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImage image=VK_NULL_HANDLE; VkResult vr=vkCreateImage(context_->device,&create,nullptr,&image);
+  if(vr!=VK_SUCCESS) return Result<std::shared_ptr<Texture>>::failure(Status::backend_error,vk_message("vkCreateImage",vr));
+  VkMemoryRequirements requirements{}; vkGetImageMemoryRequirements(context_->device,image,&requirements);
+  VkPhysicalDeviceMemoryProperties properties{}; vkGetPhysicalDeviceMemoryProperties(context_->physical,&properties);
+  std::uint32_t memory_type=properties.memoryTypeCount;
+  for(std::uint32_t i=0;i<properties.memoryTypeCount;++i)
+   if((requirements.memoryTypeBits&(1U<<i))!=0 && (properties.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)!=0) {memory_type=i;break;}
+  if(memory_type==properties.memoryTypeCount) {vkDestroyImage(context_->device,image,nullptr);return Result<std::shared_ptr<Texture>>::failure(Status::out_of_memory,"No compatible device-local memory type for texture.");}
+  VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocation.allocationSize=requirements.size; allocation.memoryTypeIndex=memory_type;
+  VkDeviceMemory memory=VK_NULL_HANDLE; vr=vkAllocateMemory(context_->device,&allocation,nullptr,&memory);
+  if(vr!=VK_SUCCESS) {vkDestroyImage(context_->device,image,nullptr);return Result<std::shared_ptr<Texture>>::failure(Status::out_of_memory,vk_message("vkAllocateMemory(texture)",vr));}
+  vr=vkBindImageMemory(context_->device,image,memory,0);
+  if(vr!=VK_SUCCESS) {vkFreeMemory(context_->device,memory,nullptr);vkDestroyImage(context_->device,image,nullptr);return Result<std::shared_ptr<Texture>>::failure(Status::backend_error,vk_message("vkBindImageMemory",vr));}
+  return Result<std::shared_ptr<Texture>>::success(std::make_shared<VulkanTexture>(context_,image,memory,desc));
  }
  Result<std::unique_ptr<CommandEncoder>> create_command_encoder() override {
   VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
