@@ -9,6 +9,12 @@ int main() {
  if(!good || good.value()!=42) return EXIT_FAILURE;
  auto bad=gb::Result<void>::failure(gb::Status::invalid_argument,"expected");
  if(bad || bad.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
+ auto dawn=gb::enumerate_adapters(gb::Backend::dawn);
+ if(dawn || dawn.error().status()!=gb::Status::unsupported_feature) return EXIT_FAILURE;
+#ifndef GB_HAS_VULKAN
+ auto unavailable_vulkan=gb::enumerate_adapters(gb::Backend::vulkan);
+ if(unavailable_vulkan || unavailable_vulkan.error().status()!=gb::Status::unsupported_feature) return EXIT_FAILURE;
+#endif
 #ifdef GB_HAS_VULKAN
  auto adapters=gb::enumerate_adapters(gb::Backend::vulkan);
  if(!adapters) { std::cerr<<"Vulkan adapter enumeration failed: "<<adapters.error().message()<<'\n'; return EXIT_FAILURE; }
