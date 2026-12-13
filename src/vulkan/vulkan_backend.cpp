@@ -1,6 +1,7 @@
 #include "graphicsbridge/device.hpp"
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -150,9 +151,10 @@ public:
  ~VulkanCommandBuffer() override {if(pool_!=VK_NULL_HANDLE) vkDestroyCommandPool(context_->device,pool_,nullptr);}
  [[nodiscard]] VkCommandBuffer handle() const noexcept {return command_;}
  [[nodiscard]] const Context* context() const noexcept {return context_.get();}
+ [[nodiscard]] bool mark_submitted() noexcept {bool expected=false; return submitted_.compare_exchange_strong(expected,true);}
 private:
  std::shared_ptr<Context> context_; VkCommandPool pool_{VK_NULL_HANDLE}; VkCommandBuffer command_{VK_NULL_HANDLE};
- std::vector<std::shared_ptr<Buffer>> keep_alive_;
+ std::vector<std::shared_ptr<Buffer>> keep_alive_; std::atomic<bool> submitted_{false};
 };
 class VulkanCommandEncoder final:public CommandEncoder {
 public:
@@ -235,6 +237,7 @@ public:
  Result<void> submit(const std::shared_ptr<CommandBuffer>& command_buffer) override {
   auto command=std::dynamic_pointer_cast<VulkanCommandBuffer>(command_buffer);
   if(!command || command->context()!=context_.get()) return Result<void>::failure(Status::invalid_argument,"Command buffer belongs to a different backend or device.");
+  if(!command->mark_submitted()) return Result<void>::failure(Status::invalid_argument,"A one-time command buffer cannot be submitted more than once.");
   VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; VkFence fence=VK_NULL_HANDLE;
   VkResult vr=vkCreateFence(context_->device,&fence_info,nullptr,&fence);
   if(vr!=VK_SUCCESS) return Result<void>::failure(Status::backend_error,vk_message("vkCreateFence",vr));
