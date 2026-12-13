@@ -11,10 +11,10 @@ int main() {
  if(bad || bad.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
 #ifdef GB_HAS_DAWN
  auto dawn=gb::enumerate_adapters(gb::Backend::dawn);
- if(!dawn) { std::cerr<<"Dawn adapter enumeration failed: "<<dawn.error().message()<<'\\n'; return EXIT_FAILURE; }
+ if(!dawn) { std::cerr<<"Dawn adapter enumeration failed: "<<dawn.error().message()<<'\n'; return EXIT_FAILURE; }
  if(!dawn.value().empty()) {
   auto dawn_device=gb::create_device(gb::Backend::dawn,dawn.value().front());
-  if(!dawn_device) { std::cerr<<"Dawn device creation failed: "<<dawn_device.error().message()<<'\\n'; return EXIT_FAILURE; }
+  if(!dawn_device) { std::cerr<<"Dawn device creation failed: "<<dawn_device.error().message()<<'\n'; return EXIT_FAILURE; }
   gb::BufferDesc gpu_desc; gpu_desc.size=256; gpu_desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination;
   auto dawn_src=dawn_device.value()->create_buffer(gpu_desc);
   auto dawn_dst=dawn_device.value()->create_buffer(gpu_desc);
