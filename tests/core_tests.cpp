@@ -18,7 +18,7 @@ int main() {
  gb::BufferDesc invalid_desc;
  auto zero_size=device.value()->create_buffer(invalid_desc);
  if(zero_size || zero_size.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
- gb::BufferDesc desc; desc.size=4096; desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination; desc.host_visible=true; desc.label="core-test-buffer";
+ gb::BufferDesc desc; desc.size=4096; desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination; desc.host_visible=true;
  auto buffer=device.value()->create_buffer(desc);
  if(!buffer) { std::cerr<<"Vulkan buffer creation failed: "<<buffer.error().message()<<'\n'; return EXIT_FAILURE; }
  auto mapped=buffer.value()->map();
