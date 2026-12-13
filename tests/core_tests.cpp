@@ -39,6 +39,8 @@ int main() {
  if(!commands) { std::cerr<<commands.error().message()<<'\\n'; return EXIT_FAILURE; }
  auto submitted=device.value()->submit(commands.value());
  if(!submitted) { std::cerr<<submitted.error().message()<<'\\n'; return EXIT_FAILURE; }
+ auto duplicate_submit=device.value()->submit(commands.value());
+ if(duplicate_submit || duplicate_submit.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
  auto copied=destination.value()->map();
  if(!copied || copied.value()[0]!=std::byte{0x2A}) return EXIT_FAILURE;
  if(!destination.value()->unmap()) return EXIT_FAILURE;
