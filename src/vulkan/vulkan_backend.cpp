@@ -182,6 +182,26 @@ public:
   keep_alive_.push_back(source); keep_alive_.push_back(destination);
   return Result<void>::success();
  }
+ 
+ Result<void> clear_buffer(const std::shared_ptr<Buffer>& buffer,std::uint32_t value,std::uint64_t size) override {
+  if(finished_) return Result<void>::failure(Status::invalid_argument,"Command encoder is already finished.");
+  auto target=std::dynamic_pointer_cast<VulkanBuffer>(buffer);
+  if(!target || target->context()!=context_.get()) return Result<void>::failure(Status::invalid_argument,"Buffer must belong to this Vulkan device.");
+  if(size==0 || size>target->size() || (size%4U)!=0U) return Result<void>::failure(Status::invalid_argument,"Vulkan fill size must be non-zero, 4-byte aligned, and fit the buffer.");
+  if(!has_usage(target->usage(),BufferUsage::copy_destination)) return Result<void>::failure(Status::invalid_argument,"Buffer usage flags do not permit GPU clearing.");
+  vkCmdFillBuffer(command_,target->handle(),0,static_cast<VkDeviceSize>(size),value);
+  VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+  barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT | (target->host_visible()?VK_ACCESS_HOST_READ_BIT:0U);
+  barrier.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  barrier.buffer=target->handle(); barrier.offset=0; barrier.size=static_cast<VkDeviceSize>(size);
+  VkPipelineStageFlags destination_stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
+  if(target->host_visible()) destination_stage|=VK_PIPELINE_STAGE_HOST_BIT;
+  vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,destination_stage,0,0,nullptr,1,&barrier,0,nullptr);
+  keep_alive_.push_back(buffer);
+  return Result<void>::success();
+ }
  Result<std::shared_ptr<CommandBuffer>> finish() override {
   if(finished_) return Result<std::shared_ptr<CommandBuffer>>::failure(Status::invalid_argument,"Command encoder is already finished.");
   const VkResult vr=vkEndCommandBuffer(command_);

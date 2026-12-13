@@ -9,8 +9,26 @@ int main() {
  if(!good || good.value()!=42) return EXIT_FAILURE;
  auto bad=gb::Result<void>::failure(gb::Status::invalid_argument,"expected");
  if(bad || bad.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
+#ifdef GB_HAS_DAWN
+ auto dawn=gb::enumerate_adapters(gb::Backend::dawn);
+ if(!dawn) { std::cerr<<"Dawn adapter enumeration failed: "<<dawn.error().message()<<'\n'; return EXIT_FAILURE; }
+ if(!dawn.value().empty()) {
+  auto dawn_device=gb::create_device(gb::Backend::dawn,dawn.value().front());
+  if(!dawn_device) { std::cerr<<"Dawn device creation failed: "<<dawn_device.error().message()<<'\n'; return EXIT_FAILURE; }
+  gb::BufferDesc gpu_desc; gpu_desc.size=256; gpu_desc.usage=gb::BufferUsage::copy_source|gb::BufferUsage::copy_destination;
+  auto dawn_src=dawn_device.value()->create_buffer(gpu_desc);
+  auto dawn_dst=dawn_device.value()->create_buffer(gpu_desc);
+  if(!dawn_src || !dawn_dst) return EXIT_FAILURE;
+  auto dawn_encoder=dawn_device.value()->create_command_encoder();
+  if(!dawn_encoder || !dawn_encoder.value()->clear_buffer(dawn_dst.value(),0,256)) return EXIT_FAILURE;
+  if(!dawn_encoder.value()->copy_buffer(dawn_src.value(),dawn_dst.value(),256)) return EXIT_FAILURE;
+  auto dawn_commands=dawn_encoder.value()->finish();
+  if(!dawn_commands || !dawn_device.value()->submit(dawn_commands.value())) return EXIT_FAILURE;
+ }
+#else
  auto dawn=gb::enumerate_adapters(gb::Backend::dawn);
  if(dawn || dawn.error().status()!=gb::Status::unsupported_feature) return EXIT_FAILURE;
+#endif
 #ifndef GB_HAS_VULKAN
  auto unavailable_vulkan=gb::enumerate_adapters(gb::Backend::vulkan);
  if(unavailable_vulkan || unavailable_vulkan.error().status()!=gb::Status::unsupported_feature) return EXIT_FAILURE;
@@ -35,6 +53,16 @@ int main() {
  if(!buffer.value()->unmap()) return EXIT_FAILURE;
  auto duplicate_unmap=buffer.value()->unmap();
  if(duplicate_unmap || duplicate_unmap.error().status()!=gb::Status::invalid_argument) return EXIT_FAILURE;
+ gb::BufferDesc fill_desc; fill_desc.size=256; fill_desc.usage=gb::BufferUsage::copy_destination; fill_desc.host_visible=true;
+ auto fill_buffer=device.value()->create_buffer(fill_desc);
+ if(!fill_buffer) return EXIT_FAILURE;
+ auto fill_encoder=device.value()->create_command_encoder();
+ if(!fill_encoder || !fill_encoder.value()->clear_buffer(fill_buffer.value(),0x2AU,256)) return EXIT_FAILURE;
+ auto fill_commands=fill_encoder.value()->finish();
+ if(!fill_commands || !device.value()->submit(fill_commands.value())) return EXIT_FAILURE;
+ auto fill_mapped=fill_buffer.value()->map();
+ if(!fill_mapped || fill_mapped.value()[0]!=std::byte{0x2A}) return EXIT_FAILURE;
+ if(!fill_buffer.value()->unmap()) return EXIT_FAILURE;
  auto destination=device.value()->create_buffer(desc);
  if(!destination) return EXIT_FAILURE;
  auto encoder=device.value()->create_command_encoder();

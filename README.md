@@ -1,90 +1,87 @@
 # GraphicsBridge
+
 **One API. Multiple graphics backends. Cross-platform GPU infrastructure.**
 
-GraphicsBridge is a C++20 graphics hardware abstraction library. The project is intended to provide a small, explicit resource and device API over real graphics implementations.
+GraphicsBridge is a C++20 graphics hardware abstraction library built on real graphics implementations. It is an early-stage project, not a complete renderer.
 
-> **Development status:** early MVP. The native Vulkan path currently discovers Vulkan 1.3 adapters, creates a logical device, allocates GPU buffers, maps host-visible memory, records buffer-copy commands, submits them to a graphics queue, and waits for completion. Render/compute pipelines and the Dawn/WebGPU backend are not implemented yet. Do not use this version as a complete renderer.
+> **Current status:** Vulkan 1.3 supports adapter/device creation, GPU buffer allocation, host-visible mapping, buffer copies, 32-bit buffer fills, explicit transfer-to-consumer barriers, queue submission, and fence completion. The optional Dawn/WebGPU backend supports native adapter/device creation, GPU-only buffers, buffer copies, zero fills, queue submission, and queue completion waits. Dawn host-visible staging/readback and graphics/compute pipelines are not implemented yet.
 
 ## Implemented
+
 - C++20 public API with typed result/error values.
 - Native Vulkan 1.3 adapter enumeration and logical-device creation.
 - Vulkan buffer allocation, host-visible mapping, and explicit unmapping.
-- One-time command recording for buffer copies, real queue submission, and fence-based completion.
-- Explicit unsupported-feature errors for backends not built into the library.
-- CMake build and installable package export.
-- Core tests, a Vulkan buffer example, and Windows/Linux CI definitions.
+- One-time command recording for buffer copies and fills.
+- Vulkan transfer-write visibility barriers for subsequent transfer reads and host reads.
+- Real Vulkan queue submission and fence-based completion.
+- Optional native Dawn/WebGPU backend (`-DGB_ENABLE_DAWN=ON`) using an installed Dawn CMake package.
+- Dawn GPU-only buffer allocation, buffer-copy commands, zero-fill commands, and queue completion waits.
+- Explicit errors for unsupported backends and features.
+- CMake build/install package, tests, Vulkan example, and Windows/Linux CI definitions.
 
-## Build
+## Requirements
 
-Requirements:
 - CMake 3.24+
 - C++20 compiler (MSVC, GCC, or Clang)
-- Vulkan 1.3 SDK/loader for the native backend
+- Vulkan 1.3 SDK/loader for Vulkan
+- An installed Dawn CMake package for the optional WebGPU backend
 
-Build core without Vulkan:
-```sh
-cmake -S . -B build -DGB_ENABLE_VULKAN=OFF
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
+## Build without Dawn
 
 Build with Vulkan:
 ```sh
-cmake -S . -B build -DGB_ENABLE_VULKAN=ON
+cmake -S . -B build -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=OFF
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the real Vulkan buffer example:
+Build core without Vulkan:
+```sh
+cmake -S . -B build-core -DGB_ENABLE_VULKAN=OFF -DGB_ENABLE_DAWN=OFF
+cmake --build build-core --config Release
+ctest --test-dir build-core -C Release --output-on-failure
+```
+
+## Build with Dawn
+
+Build and install Dawn using its official CMake instructions, with its install option enabled. Then point CMake at the Dawn install prefix:
+```sh
+cmake -S . -B build-dawn -DGB_ENABLE_VULKAN=ON -DGB_ENABLE_DAWN=ON -DCMAKE_PREFIX_PATH=/path/to/dawn/install
+cmake --build build-dawn --config Release
+ctest --test-dir build-dawn -C Release --output-on-failure
+```
+
+The Dawn package must export `dawn::webgpu_dawn`. See the [Dawn CMake quickstart](https://dawn.googlesource.com/dawn.git/+/refs/heads/main/docs/quickstart-cmake.md) for building and installing Dawn.
+
+## Run the Vulkan example
+
 ```sh
 ./build/gb-vulkan-buffer
 ```
+
 On multi-configuration generators, the executable may be under the Release configuration directory.
 
-## Minimal API example
+## Engineering guarantees and limitations
 
-```cpp
-#include <graphicsbridge/graphicsbridge.hpp>
-
-auto adapters = gb::enumerate_adapters(gb::Backend::vulkan);
-if (!adapters || adapters.value().empty()) {
-    // Handle the reported error or absence of a Vulkan 1.3 adapter.
-    return;
-}
-
-auto device = gb::create_device(gb::Backend::vulkan, adapters.value().front());
-if (!device) {
-    // Handle device creation failure.
-    return;
-}
-
-gb::BufferDesc desc;
-desc.size = 4096;
-desc.usage = gb::BufferUsage::copy_source | gb::BufferUsage::copy_destination;
-desc.host_visible = true;
-
-auto buffer = device.value()->create_buffer(desc);
-if (!buffer) {
-    // Handle allocation failure.
-    return;
-}
-```
-
-## Engineering guarantees and limits
-- No fake adapters or simulated rendering paths.
+- No fake adapters or simulated GPU operations.
 - Unsupported backends/features return explicit errors.
-- Public headers do not require Vulkan headers.
+- Public headers do not require Vulkan or Dawn headers.
 - Buffer and device resources use RAII ownership.
-- A host-visible buffer requires a compatible host-visible, host-coherent Vulkan memory type in this MVP.
-- Command submission is currently synchronous and limited to buffer-copy operations; general-purpose asynchronous queues and render/compute pipelines are not implemented.
+- Vulkan host-visible buffers currently require compatible host-visible, host-coherent memory.
+- Dawn host-visible mapping and staging buffers are explicitly unsupported in this iteration. Use GPU-only Dawn buffers.
+- Dawn `clearBuffer` supports zero fill only. Non-zero fill is reported as unsupported rather than silently emulated.
+- Command submission currently waits for completion and supports buffer copy/fill operations only.
+- Textures, surfaces/swapchains, render/compute pipelines, shader modules, asynchronous queue APIs, and backend conformance testing remain future work.
 
 ## Roadmap
-1. Harden Vulkan memory selection and validation behavior.
-2. Harden Vulkan memory selection, resource validation, and diagnostics.
-3. Implement Dawn/WebGPU as a real second backend.
-4. Add render/compute pipelines, shader modules, and asynchronous submission.
+
+1. Add Dawn staging buffers, asynchronous map/readback, and upload helpers.
+2. Add texture resources and render/compute pipelines with WGSL/SPIR-V shader paths.
+3. Add render passes, surfaces/swapchains, and backend-specific presentation.
+4. Add asynchronous submission and richer synchronization primitives.
 5. Add backend conformance, stress, and performance tests.
 6. Stabilize the public API and publish package documentation.
 
 ## License
+
 Apache-2.0. See LICENSE.
