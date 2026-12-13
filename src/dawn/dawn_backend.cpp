@@ -84,6 +84,33 @@ private:
     std::uint64_t size_{0};
     BufferUsage usage_{BufferUsage::none};
 };
+wgpu::TextureFormat convert_format(TextureFormat format) {
+    switch (format) {
+    case TextureFormat::rgba8_unorm: return wgpu::TextureFormat::RGBA8Unorm;
+    case TextureFormat::bgra8_unorm: return wgpu::TextureFormat::BGRA8Unorm;
+    case TextureFormat::depth24_stencil8: return wgpu::TextureFormat::Depth24PlusStencil8;
+    }
+    return wgpu::TextureFormat::Undefined;
+}
+wgpu::TextureUsage convert_texture_usage(TextureUsage usage) {
+    auto flags = static_cast<wgpu::TextureUsage>(0);
+    if (has_usage(usage, TextureUsage::copy_source)) flags |= wgpu::TextureUsage::CopySrc;
+    if (has_usage(usage, TextureUsage::copy_destination)) flags |= wgpu::TextureUsage::CopyDst;
+    if (has_usage(usage, TextureUsage::sampled)) flags |= wgpu::TextureUsage::TextureBinding;
+    if (has_usage(usage, TextureUsage::storage)) flags |= wgpu::TextureUsage::StorageBinding;
+    if (has_usage(usage, TextureUsage::render_attachment)) flags |= wgpu::TextureUsage::RenderAttachment;
+    return flags;
+}
+class DawnTexture final : public Texture {
+public:
+    DawnTexture(wgpu::Texture texture, TextureDesc desc) : texture_(std::move(texture)), desc_(desc) {}
+    std::uint32_t width() const noexcept override { return desc_.width; }
+    std::uint32_t height() const noexcept override { return desc_.height; }
+    TextureFormat format() const noexcept override { return desc_.format; }
+private:
+    wgpu::Texture texture_;
+    TextureDesc desc_;
+};
 class DawnCommandBuffer final : public CommandBuffer {
 public:
     DawnCommandBuffer(std::shared_ptr<DawnContext> context, wgpu::CommandBuffer command,
@@ -178,6 +205,31 @@ public:
         if (!buffer) return Result<std::shared_ptr<Buffer>>::failure(Status::out_of_memory, "Dawn failed to create the requested WebGPU buffer.");
         return Result<std::shared_ptr<Buffer>>::success(
             std::make_shared<DawnBuffer>(context_, std::move(buffer), desc.size, desc.usage));
+    }
+    Result<std::shared_ptr<Texture>> create_texture(const TextureDesc& desc) override {
+        if (desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 ||
+            desc.usage == TextureUsage::none || convert_format(desc.format) == wgpu::TextureFormat::Undefined)
+            return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,
+                "Texture dimensions, mip levels, format, and usage must be valid.");
+        std::uint32_t max_mips = 1;
+        for (std::uint32_t dimension = std::max(desc.width, desc.height); dimension > 1; dimension >>= 1U) ++max_mips;
+        if (desc.mip_levels > max_mips)
+            return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument, "Texture mip count exceeds the dimensions.");
+        if (desc.format == TextureFormat::depth24_stencil8 &&
+            (has_usage(desc.usage, TextureUsage::storage) || !has_usage(desc.usage, TextureUsage::render_attachment)))
+            return Result<std::shared_ptr<Texture>>::failure(Status::invalid_argument,
+                "Depth textures must be render attachments and cannot use storage binding.");
+        wgpu::TextureDescriptor descriptor{};
+        descriptor.usage = convert_texture_usage(desc.usage);
+        descriptor.dimension = wgpu::TextureDimension::e2D;
+        descriptor.size = {desc.width, desc.height, 1};
+        descriptor.format = convert_format(desc.format);
+        descriptor.mipLevelCount = desc.mip_levels;
+        descriptor.sampleCount = 1;
+        auto texture = context_->device.CreateTexture(&descriptor);
+        if (!texture) return Result<std::shared_ptr<Texture>>::failure(Status::out_of_memory,
+            "Dawn failed to create the requested WebGPU texture.");
+        return Result<std::shared_ptr<Texture>>::success(std::make_shared<DawnTexture>(std::move(texture), desc));
     }
     Result<std::unique_ptr<CommandEncoder>> create_command_encoder() override {
         wgpu::CommandEncoderDescriptor descriptor{};
